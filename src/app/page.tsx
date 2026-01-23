@@ -1,160 +1,120 @@
 "use client";
 
-import React, {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 
-type Corner = "tl" | "tr" | "bl" | "br";
-
-type IconCfg = {
-  src: string;
-  size: number;
-  x: number;
-  y: number;
-  rot: number;
-  driftX: number;
-  driftY: number;
-  dur: number;
-  delay: number;
-  opacity: number;
-  fadeDur: number;
-  fadeDelay: number;
-  rot2: number;
-};
-
 type Rect = { left: number; top: number; right: number; bottom: number };
+type SlotKey = "L1" | "L2" | "L3" | "R1" | "R2" | "R3" | "B1";
 
-function rand(min: number, max: number) {
-  return Math.random() * (max - min) + min;
-}
-function shuffle<T>(arr: T[]) {
-  return [...arr].sort(() => Math.random() - 0.5);
-}
 function clamp(n: number, min: number, max: number) {
   return Math.max(min, Math.min(max, n));
 }
 function expandRect(r: Rect, pad: number): Rect {
-  return {
-    left: r.left - pad,
-    top: r.top - pad,
-    right: r.right + pad,
-    bottom: r.bottom + pad,
-  };
-}
-function rectHasArea(r: Rect) {
-  return r.right > r.left && r.bottom > r.top;
-}
-function pointInsideRect(x: number, y: number, r: Rect) {
-  return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  return { left: r.left - pad, top: r.top - pad, right: r.right + pad, bottom: r.bottom + pad };
 }
 
-function pickOutsidePoint(opts: {
-  corner: Corner;
-  vw: number;
-  vh: number;
-  forbidden: Rect;
+/** ✅ Inline SVG loader so we can stroke-draw animate */
+function InlineSvgDraw({
+  src,
+  size,
+  className = "",
+  strokeWidth = 2,
+}: {
+  src: string;
+  size: number;
+  className?: string;
+  strokeWidth?: number;
 }) {
-  const { corner, vw, vh, forbidden } = opts;
+  const [svg, setSvg] = useState<string>("");
 
-  const zones: Record<Corner, Rect> = {
-    tl: { left: 0, top: 0, right: forbidden.left, bottom: forbidden.top },
-    tr: { left: forbidden.right, top: 0, right: vw, bottom: forbidden.top },
-    bl: { left: 0, top: forbidden.bottom, right: forbidden.left, bottom: vh },
-    br: { left: forbidden.right, top: forbidden.bottom, right: vw, bottom: vh },
-  };
+  useEffect(() => {
+    let alive = true;
 
-  const z = zones[corner];
+    (async () => {
+      try {
+        const res = await fetch(src, { cache: "force-cache" });
+        const text = await res.text();
 
-  const strips: Rect[] = [
-    { left: 0, top: 0, right: forbidden.left, bottom: vh },
-    { left: forbidden.right, top: 0, right: vw, bottom: vh },
-    { left: 0, top: 0, right: vw, bottom: forbidden.top },
-    { left: 0, top: forbidden.bottom, right: vw, bottom: vh },
-  ].filter(rectHasArea);
+        const patched = text
+          .replace(/<\?xml[\s\S]*?\?>/g, "")
+          .replace(/<!DOCTYPE[\s\S]*?>/g, "")
+          .replace(
+            /<svg\b([^>]*)>/i,
+            (m, attrs) => {
+              const hasViewBox = /viewBox=/i.test(attrs);
+              const withViewBox = hasViewBox ? attrs : `${attrs} viewBox="0 0 24 24"`;
+              const cleaned = withViewBox
+                .replace(/\swidth="[^"]*"/gi, "")
+                .replace(/\sheight="[^"]*"/gi, "");
+              return `<svg ${cleaned} width="100%" height="100%" fill="none" aria-hidden="true">`;
+            }
+          );
 
-  const tryRects: Rect[] = [];
-  if (rectHasArea(z)) tryRects.push(z);
+        if (!alive) return;
+        setSvg(patched);
+      } catch {
+        if (!alive) return;
+        setSvg("");
+      }
+    })();
 
-  if (corner === "tl") {
-    if (strips[0]) tryRects.push(strips[0]);
-    if (strips[2]) tryRects.push(strips[2]);
-  } else if (corner === "tr") {
-    if (strips[1]) tryRects.push(strips[1]);
-    if (strips[2]) tryRects.push(strips[2]);
-  } else if (corner === "bl") {
-    if (strips[0]) tryRects.push(strips[0]);
-    if (strips[3]) tryRects.push(strips[3]);
-  } else {
-    if (strips[1]) tryRects.push(strips[1]);
-    if (strips[3]) tryRects.push(strips[3]);
-  }
-
-  for (const s of strips) if (!tryRects.includes(s)) tryRects.push(s);
-
-  if (tryRects.length === 0) {
-    return {
-      x: corner.includes("r") ? vw * 0.92 : vw * 0.08,
-      y: corner.includes("b") ? vh * 0.9 : vh * 0.1,
+    return () => {
+      alive = false;
     };
-  }
+  }, [src]);
 
-  for (let attempt = 0; attempt < 50; attempt++) {
-    const r = tryRects[Math.floor(rand(0, tryRects.length))];
-    const x = rand(r.left, r.right);
-    const y = rand(r.top, r.bottom);
-    if (!pointInsideRect(x, y, forbidden)) return { x, y };
-  }
-
-  return {
-    x: corner.includes("r") ? vw * 0.94 : vw * 0.06,
-    y: corner.includes("b") ? vh * 0.92 : vh * 0.08,
-  };
+  return (
+    <div
+      className={className}
+      style={
+        {
+          width: size,
+          height: size,
+          ["--sw" as any]: strokeWidth,
+        } as React.CSSProperties
+      }
+      // eslint-disable-next-line react/no-danger
+      dangerouslySetInnerHTML={{ __html: svg }}
+    />
+  );
 }
+
+type SlotCfg = {
+  key: SlotKey;
+  src: string;
+  size: number;
+  strokeWidth: number;
+};
 
 export default function MenuWithCornerSvgs() {
   const [mounted, setMounted] = useState(false);
-
-  const ICON_SVGS = useMemo(
-    () => [
-      "/svgs/canape.svg",
-      "/svgs/canned-food.svg",
-      "/svgs/chef-hat.svg",
-      "/svgs/chicken-bucket.svg",
-      "/svgs/cloche.svg",
-      "/svgs/dinner.svg",
-      "/svgs/food.svg",
-      "/svgs/garlic.svg",
-      "/svgs/grocery-bag.svg",
-      "/svgs/hot-soup.svg",
-      "/svgs/ingredient.svg",
-      "/svgs/kebab.svg",
-      "/svgs/menu (1).svg",
-      "/svgs/menu.svg",
-      "/svgs/restaurant.svg",
-      "/svgs/salad.svg",
-      "/svgs/spring-rolls.svg",
-      "/svgs/taco.svg",
-      "/svgs/toasting.svg",
-    ],
-    []
-  );
+  const [isDesktop, setIsDesktop] = useState(false);
 
   const desktopWrapRef = useRef<HTMLDivElement | null>(null);
   const mobileWrapRef = useRef<HTMLDivElement | null>(null);
 
-  const [icons, setIcons] = useState<IconCfg[]>([]);
   const [layoutReady, setLayoutReady] = useState(false);
-  const [isDesktop, setIsDesktop] = useState(false);
+  const [menuRect, setMenuRect] = useState<Rect | null>(null);
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  // ✅ EXACT slots
+  const SLOTS: SlotCfg[] = useMemo(
+    () => [
+      { key: "L1", src: "/svgs/chef-hat.svg", size: 120, strokeWidth: 2.2 },
+      { key: "L2", src: "/svgs/hot-soup.svg", size: 120, strokeWidth: 2.2 },
+      { key: "L3", src: "/svgs/canned-food.svg", size: 120, strokeWidth: 2.2 },
 
+      { key: "R1", src: "/svgs/menu.svg", size: 120, strokeWidth: 2.2 },
+      { key: "R2", src: "/svgs/toasting.svg", size: 120, strokeWidth: 2.2 },
+      { key: "R3", src: "/svgs/dinner.svg", size: 120, strokeWidth: 2.2 },
+
+      { key: "B1", src: "/svgs/menu (1).svg", size: 150, strokeWidth: 2.4 },
+    ],
+    []
+  );
+
+  useEffect(() => setMounted(true), []);
+
+  // Desktop: no scroll | Mobile: scroll
   useEffect(() => {
     if (!mounted) return;
 
@@ -183,6 +143,7 @@ export default function MenuWithCornerSvgs() {
     return () => window.removeEventListener("resize", apply);
   }, [mounted]);
 
+  // measure menu rect
   useLayoutEffect(() => {
     if (!mounted) return;
 
@@ -201,6 +162,7 @@ export default function MenuWithCornerSvgs() {
         bottom: clamp(r.bottom, 0, vh),
       };
 
+      setMenuRect(rect);
       setLayoutReady(rect.right - rect.left > 50 && rect.bottom - rect.top > 50);
     };
 
@@ -209,130 +171,214 @@ export default function MenuWithCornerSvgs() {
     return () => window.removeEventListener("resize", measure);
   }, [mounted, isDesktop]);
 
+  /**
+   * ✅ ADJUST HERE (positions / gaps / rotations / float)
+   */
+  const TWEAK = useMemo(
+    () => ({
+      // gap between top/mid/bottom icons (bigger = more spacing)
+      gapFactor: 0.38, // try 0.34 ~ 0.44
+
+      // left/right strip center nudge (px)
+      leftXOffset: 0,
+      rightXOffset: 0,
+
+      // bottom icon: move left and more bottom (px)
+      bottomXOffset: -45, // ✅ slight left
+      bottomYOffset: 28, // ✅ more bottom
+
+      // rotations to match your screenshot vibe
+      rot: {
+        L1: -12,
+        L2: 6,
+        L3: -8,
+        R1: 10,
+        R2: -6,
+        R3: 8,
+        B1: -10,
+      } as Record<SlotKey, number>,
+
+      // float amplitude per icon (px)
+      floatAmp: {
+        L1: 10,
+        L2: 12,
+        L3: 9,
+        R1: 10,
+        R2: 12,
+        R3: 9,
+        B1: 14,
+      } as Record<SlotKey, number>,
+
+      // float duration per icon (seconds)
+      floatDur: {
+        L1: 6.8,
+        L2: 7.6,
+        L3: 6.4,
+        R1: 6.9,
+        R2: 7.8,
+        R3: 6.5,
+        B1: 8.2,
+      } as Record<SlotKey, number>,
+
+      // draw loop timings (seconds)
+      trace: {
+        draw: 1.9, // trace in
+        hold: 2.4, // stay visible
+        erase: 1.6, // trace out
+        gap: 0.7, // pause before re-trace
+      },
+    }),
+    []
+  );
+
+  // computed positions % (desktop only)
+  const [pos, setPos] = useState<Record<SlotKey, { x: number; y: number }>>({
+    L1: { x: 8, y: 20 },
+    L2: { x: 8, y: 50 },
+    L3: { x: 8, y: 80 },
+    R1: { x: 92, y: 20 },
+    R2: { x: 92, y: 50 },
+    R3: { x: 92, y: 80 },
+    B1: { x: 50, y: 92 },
+  });
+
+  // compute EXACT layout: 3 left, 3 right, 1 bottom (desktop only)
   useEffect(() => {
-    if (!mounted || !layoutReady) return;
+    if (!mounted || !layoutReady || !isDesktop || !menuRect) return;
 
     const vw = window.innerWidth;
     const vh = window.innerHeight;
 
-    const el = isDesktop ? desktopWrapRef.current : mobileWrapRef.current;
-    if (!el) return;
+    const forbidden = expandRect(menuRect, 40);
+    const leftStripW = Math.max(0, forbidden.left);
+    const rightStripW = Math.max(0, vw - forbidden.right);
+    const bottomStripH = Math.max(0, vh - forbidden.bottom);
 
-    const r = el.getBoundingClientRect();
-    const menuRect: Rect = {
-      left: clamp(r.left, 0, vw),
-      top: clamp(r.top, 0, vh),
-      right: clamp(r.right, 0, vw),
-      bottom: clamp(r.bottom, 0, vh),
+    const menuH = menuRect.bottom - menuRect.top;
+
+    const xLeft = (leftStripW > 60 ? leftStripW * 0.5 : vw * 0.08) + TWEAK.leftXOffset;
+    const xRight =
+      (rightStripW > 60 ? forbidden.right + rightStripW * 0.5 : vw * 0.92) + TWEAK.rightXOffset;
+
+    // ✅ gap control
+    const yTop = menuRect.top + menuH * 0.18;
+    const yMid = menuRect.top + menuH * (0.18 + TWEAK.gapFactor);
+    const yBot = menuRect.top + menuH * (0.18 + TWEAK.gapFactor * 2);
+
+    const y1 = clamp(yTop, 60, vh - 60);
+    const y2 = clamp(yMid, 60, vh - 60);
+    const y3 = clamp(yBot, 60, vh - 60);
+
+    // bottom
+    const yBBase = bottomStripH > 80 ? forbidden.bottom + bottomStripH * 0.55 : vh * 0.99;
+    const xBBase = vw * 0.3;
+
+    const xB = xBBase + TWEAK.bottomXOffset;
+    const yB = yBBase + TWEAK.bottomYOffset;
+
+    const next: Record<SlotKey, { x: number; y: number }> = {
+      L1: { x: (xLeft / vw) * 100, y: (y1 / vh) * 100 },
+      L2: { x: (xLeft / vw) * 100, y: (y2 / vh) * 100 },
+      L3: { x: (xLeft / vw) * 100, y: (y3 / vh) * 100 },
+
+      R1: { x: (xRight / vw) * 100, y: (y1 / vh) * 100 },
+      R2: { x: (xRight / vw) * 100, y: (y2 / vh) * 100 },
+      R3: { x: (xRight / vw) * 100, y: (y3 / vh) * 100 },
+
+      B1: { x: (xB / vw) * 100, y: (yB / vh) * 100 },
     };
 
-    const forbidden = expandRect(menuRect, isDesktop ? 40 : 24);
+    setPos(next);
+  }, [mounted, layoutReady, isDesktop, menuRect, TWEAK]);
 
-    const corners: Corner[] = ["tl", "tr", "bl", "br"];
-    const picked = shuffle(ICON_SVGS).slice(0, 12);
-
-    const placedIcons: { x: number; y: number; size: number }[] = [];
-
-    const checkOverlap = (
-      x: number,
-      y: number,
-      size: number,
-      minDist: number
-    ) => {
-      for (const placed of placedIcons) {
-        const dx = x - placed.x;
-        const dy = y - placed.y;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-        const reqDist = (size + placed.size) / 2 + minDist;
-        if (dist < reqDist) return true;
-      }
-      return false;
-    };
-
-    const generated: IconCfg[] = picked.map((src, i) => {
-      const corner = corners[Math.floor(i / 3)] as Corner;
-      const idxInCorner = i % 3;
-
-      const size =
-        idxInCorner === 0
-          ? rand(70, 90)
-          : idxInCorner === 1
-          ? rand(55, 75)
-          : rand(45, 65);
-
-      let pt = pickOutsidePoint({ corner, vw, vh, forbidden });
-      let attempts = 0;
-      const minSpacing = isDesktop ? 30 : 20;
-
-      while (checkOverlap(pt.x, pt.y, size, minSpacing) && attempts < 100) {
-        pt = pickOutsidePoint({ corner, vw, vh, forbidden });
-        attempts++;
-      }
-
-      placedIcons.push({ x: pt.x, y: pt.y, size });
-
-      return {
-        src,
-        size: Math.round(size),
-        x: (pt.x / vw) * 100,
-        y: (pt.y / vh) * 100,
-        rot: rand(-12, 12),
-        rot2: rand(-8, 8),
-        driftX: rand(-20, 20),
-        driftY: rand(-18, 18),
-        dur: rand(9, 15),
-        delay: rand(-8, 0),
-        opacity: rand(0.5, 0.75),
-        fadeDur: rand(8, 13),
-        fadeDelay: rand(-6, 0),
-      };
-    });
-
-    setIcons(generated);
-  }, [mounted, ICON_SVGS, layoutReady, isDesktop]);
+  // trace loop duration for CSS
+  const loopDur =
+    TWEAK.trace.draw + TWEAK.trace.hold + TWEAK.trace.erase + TWEAK.trace.gap;
 
   return (
     <>
       <style
         dangerouslySetInnerHTML={{
           __html: `
-          .iconFloat {
-            animation: floaty var(--dur) ease-in-out var(--delay) infinite alternate,
-              fadeLoop var(--fadeDur) ease-in-out var(--fadeDelay) infinite;
+          /* Desktop-only icons */
+          .slotIcon {
+            position: absolute;
+            left: var(--x);
+            top: var(--y);
+            transform: translate(-50%, -50%) rotate(var(--rot));
+            pointer-events: none;
+            color: rgba(255,255,255,0.92);
+            filter: drop-shadow(0 10px 22px rgba(0,0,0,0.55));
+            will-change: transform, opacity;
           }
 
-          @keyframes floaty {
-            0% {
-              transform: translate(-50%, -50%) rotate(0deg);
-            }
-            50% {
-              transform: translate(
-                  calc(-50% + (var(--dx) * 0.55)),
-                  calc(-50% + (var(--dy) * 0.55))
-                )
-                rotate(calc(var(--rot2) * 0.6));
-            }
-            100% {
-              transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy)))
-                rotate(var(--rot2));
-            }
+          /* Nice float */
+          .slotFloat {
+            animation: slotFloat var(--floatDur) ease-in-out infinite alternate;
+          }
+          @keyframes slotFloat {
+            0%   { transform: translate(-50%, -50%) rotate(var(--rot)) translateY(0px); }
+            100% { transform: translate(-50%, -50%) rotate(var(--rot)) translateY(calc(var(--floatAmp) * -1)); }
           }
 
-          @keyframes fadeLoop {
-            0% { opacity: 0; }
-            12% { opacity: 1; }
-            75% { opacity: 1; }
-            100% { opacity: 0; }
+          /* ✅ SVG TRACE LOOP (draw -> hold -> erase -> gap -> repeat) */
+          .svgDraw svg * { vector-effect: non-scaling-stroke; }
+
+          .svgDraw svg path,
+          .svgDraw svg line,
+          .svgDraw svg polyline,
+          .svgDraw svg polygon,
+          .svgDraw svg circle,
+          .svgDraw svg rect,
+          .svgDraw svg ellipse {
+            stroke: currentColor !important;
+            fill: none !important;
+            stroke-width: var(--sw, 2);
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            stroke-dasharray: 1400;
+            stroke-dashoffset: 1400;
+            opacity: 0;
+            animation: traceLoop var(--loopDur) ease-in-out infinite;
+            animation-delay: var(--traceDelay);
           }
 
-          /* ✅ PHONE pe SVGs bilkul hide */
+          @keyframes traceLoop {
+            /* start hidden */
+            0%   { stroke-dashoffset: 1400; opacity: 0; }
+
+            /* draw in */
+            12%  { opacity: 1; }
+            30%  { stroke-dashoffset: 0; opacity: 1; }
+
+            /* hold */
+            62%  { stroke-dashoffset: 0; opacity: 1; }
+
+            /* erase out */
+            86%  { stroke-dashoffset: 1400; opacity: 1; }
+
+            /* small gap hidden */
+            100% { stroke-dashoffset: 1400; opacity: 0; }
+          }
+
+          /* Phone pe bilkul hide */
           @media (max-width: 767px) {
-            .iconFloat { display: none !important; }
+            .slotIcon { display: none !important; }
           }
 
           @media (prefers-reduced-motion: reduce) {
-            .iconFloat {
+            .slotFloat { animation: none !important; }
+            .svgDraw svg path,
+            .svgDraw svg line,
+            .svgDraw svg polyline,
+            .svgDraw svg polygon,
+            .svgDraw svg circle,
+            .svgDraw svg rect,
+            .svgDraw svg ellipse {
               animation: none !important;
+              stroke-dasharray: none !important;
+              stroke-dashoffset: 0 !important;
+              opacity: 1 !important;
             }
           }
         `,
@@ -342,6 +388,7 @@ export default function MenuWithCornerSvgs() {
       <div className="bg-black overflow-x-hidden">
         <div className="relative md:fixed md:inset-0 md:grid md:place-items-center overflow-hidden bg-black">
           <div className="relative w-full md:w-auto md:h-auto md:grid md:place-items-center">
+            {/* DESKTOP */}
             <div className="hidden md:block" ref={desktopWrapRef}>
               <Image
                 src="/menud2.png"
@@ -353,6 +400,7 @@ export default function MenuWithCornerSvgs() {
               />
             </div>
 
+            {/* MOBILE */}
             <div className="block md:hidden" ref={mobileWrapRef}>
               <Image
                 src="/menup2.png"
@@ -365,42 +413,59 @@ export default function MenuWithCornerSvgs() {
             </div>
           </div>
 
+          {/* ✅ EXACT 3 LEFT + 3 RIGHT + 1 BOTTOM (DESKTOP ONLY) */}
           <div className="absolute inset-0 pointer-events-none">
             {mounted &&
-              isDesktop &&  /* ✅ ONLY render icons on desktop */
-              icons.map((ic, idx) => (
-                <div
-                  key={idx}
-                  className="iconFloat absolute will-change-transform"
-                  style={
-                    {
-                      left: `${ic.x}%`,
-                      top: `${ic.y}%`,
-                      width: ic.size,
-                      height: ic.size,
-                      opacity: ic.opacity,
-                      transform: `translate(-50%, -50%) rotate(${ic.rot}deg)`,
-                      ["--dx" as any]: `${ic.driftX}px`,
-                      ["--dy" as any]: `${ic.driftY}px`,
-                      ["--dur" as any]: `${ic.dur}s`,
-                      ["--delay" as any]: `${ic.delay}s`,
-                      ["--rot2" as any]: `${ic.rot2}deg`,
-                      ["--fadeDur" as any]: `${ic.fadeDur}s`,
-                      ["--fadeDelay" as any]: `${ic.fadeDelay}s`,
-                    } as React.CSSProperties
-                  }
-                >
-                  <img
-                    src={encodeURI(ic.src)}
-                    alt=""
-                    draggable={false}
-                    className="w-full h-full object-contain invert opacity-90"
-                  />
-                </div>
-              ))}
+              isDesktop &&
+              SLOTS.map((s, i) => {
+                const p = pos[s.key];
+                const rot = TWEAK.rot[s.key];
+                const floatAmp = TWEAK.floatAmp[s.key];
+                const floatDur = TWEAK.floatDur[s.key];
+
+                // stagger trace start so it looks alive
+                const traceDelay = `${(i * 0.22).toFixed(2)}s`;
+
+                return (
+                  <div
+                    key={s.key}
+                    className="slotIcon slotFloat"
+                    style={
+                      {
+                        ["--x" as any]: `${p.x}%`,
+                        ["--y" as any]: `${p.y}%`,
+                        ["--rot" as any]: `${rot}deg`,
+                        ["--floatAmp" as any]: `${floatAmp}px`,
+                        ["--floatDur" as any]: `${floatDur}s`,
+                        ["--loopDur" as any]: `${loopDur}s`,
+                        ["--traceDelay" as any]: traceDelay,
+                      } as React.CSSProperties
+                    }
+                  >
+                    <InlineSvgDraw
+                      src={encodeURI(s.src)}
+                      size={s.size}
+                      strokeWidth={s.strokeWidth}
+                      className="svgDraw"
+                    />
+                  </div>
+                );
+              })}
           </div>
         </div>
       </div>
     </>
   );
 }
+
+/**
+ * ✅ WHERE TO ADJUST POSITIONS / GAPS?
+ * 1) TWEAK.gapFactor      -> spacing between left/right icons (bigger = more gap)
+ * 2) TWEAK.leftXOffset    -> move all LEFT icons left/right
+ * 3) TWEAK.rightXOffset   -> move all RIGHT icons left/right
+ * 4) TWEAK.bottomXOffset  -> bottom icon left/right  (currently slight left)
+ * 5) TWEAK.bottomYOffset  -> bottom icon up/down     (currently more bottom)
+ * 6) TWEAK.rot            -> per-icon rotations
+ * 7) TWEAK.floatAmp/Dur   -> per-icon float feel
+ * 8) TWEAK.trace          -> draw/hold/erase timings
+ */
