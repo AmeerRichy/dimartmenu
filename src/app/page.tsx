@@ -391,7 +391,7 @@ export default function MenuWithCornerSvgs() {
             {/* DESKTOP */}
             <div className="hidden md:block" ref={desktopWrapRef}>
               <Image
-                src="/menud2.png"
+                src="/menud3.png"
                 alt="Restaurant Menu Desktop"
                 priority
                 width={1333}
@@ -403,7 +403,7 @@ export default function MenuWithCornerSvgs() {
             {/* MOBILE */}
             <div className="block md:hidden" ref={mobileWrapRef}>
               <Image
-                src="/menup2.png"
+                src="/menup3.png"
                 alt="Restaurant Menu Mobile"
                 priority
                 width={750}
